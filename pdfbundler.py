@@ -1,317 +1,354 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
+import io
 import PyPDF2
 from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import letter
-import io
 
 class PDFMergerApp:
-    def __init__(self, root):
+    def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("PDF Merger")
-        self.root.geometry("600x600")
-        self.root.resizable(True, True)
-        
-        # Configure grid for responsiveness
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
-        
+        self._configure_window()
         self.pdf_files = []
         
-        # Style
+        # UI Variables
+        self.add_numbers_var = tk.BooleanVar(value=False)
+        self.margin_var = tk.IntVar(value=15)
+        
+        self._setup_styles()
+        self._setup_ui()
+        self._update_status("Ready")
+
+    def _configure_window(self):
+        """Sets up the main window properties."""
+        self.root.title("PDF Merger Tool")
+        self.root.geometry("600x650")
+        self.root.resizable(True, True)
+        
+        # Configure grid weights for responsiveness
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+
+    def _setup_styles(self):
+        """Configures ttk styles."""
         style = ttk.Style()
         style.theme_use('clam')
-        
-        # Main frame
-        main_frame = ttk.Frame(root, padding="10")
-        main_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
-        
-        # Configure main frame grid
+        # You can add custom configure calls here if needed
+
+    def _setup_ui(self):
+        """Builds the user interface."""
+        # Main container
+        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame.grid(row=0, column=0, sticky="nsew")
         main_frame.columnconfigure(0, weight=1)
         main_frame.columnconfigure(1, weight=1)
         main_frame.columnconfigure(2, weight=1)
-        main_frame.rowconfigure(1, weight=1)
-        
-        # Title
-        title_label = ttk.Label(main_frame, text="Merge PDF Files", 
-                                font=('Arial', 16, 'bold'))
+        main_frame.rowconfigure(1, weight=1) # Listbox row gets weight
+
+        # 1. Title
+        title_label = ttk.Label(
+            main_frame, 
+            text="Merge PDF Files", 
+            font=('Arial', 16, 'bold')
+        )
         title_label.grid(row=0, column=0, columnspan=3, pady=10)
+
+        # 2. File List Area
+        self._create_listbox_area(main_frame)
+
+        # 3. Control Buttons
+        self._create_control_buttons(main_frame)
+
+        # 4. Page Numbering Options
+        self._create_numbering_options(main_frame)
+
+        # 5. Output File Options
+        self._create_output_options(main_frame)
+
+        # 6. Action Area (Merge Button & Progress)
+        self.merge_btn = ttk.Button(
+            main_frame, 
+            text="MERGE PDFS", 
+            command=self.merge_pdfs
+        )
+        self.merge_btn.grid(row=5, column=0, columnspan=3, pady=20)
+
+        self.progress = ttk.Progressbar(main_frame, mode='indeterminate')
+        self.progress.grid(row=6, column=0, columnspan=3, sticky="ew")
+
+        # 7. Status Bar
+        self.status_label = ttk.Label(main_frame, text="Ready", foreground="green")
+        self.status_label.grid(row=7, column=0, columnspan=3, pady=5)
+
+    def _create_listbox_area(self, parent):
+        list_frame = ttk.LabelFrame(parent, text="Selected Files", padding="5")
+        list_frame.grid(row=1, column=0, columnspan=3, sticky="nsew", pady=5)
         
-        # PDF list
-        list_frame = ttk.LabelFrame(main_frame, text="Selected files", 
-                                    padding="5")
-        list_frame.grid(row=1, column=0, columnspan=3, sticky=(tk.W, tk.E, tk.N, tk.S), 
-                       pady=10)
-        
-        # Configure list_frame grid
         list_frame.columnconfigure(0, weight=1)
         list_frame.rowconfigure(0, weight=1)
-        
-        # Scrollbar
+
         scrollbar = ttk.Scrollbar(list_frame)
-        scrollbar.grid(row=0, column=1, sticky=(tk.N, tk.S))
-        
-        # Listbox
-        self.listbox = tk.Listbox(list_frame, height=10,
-                                  yscrollcommand=scrollbar.set)
-        self.listbox.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        self.listbox = tk.Listbox(
+            list_frame, 
+            height=10, 
+            yscrollcommand=scrollbar.set,
+            selectmode=tk.SINGLE
+        )
+        self.listbox.grid(row=0, column=0, sticky="nsew")
         scrollbar.config(command=self.listbox.yview)
-        
-        # Control buttons
-        btn_frame = ttk.Frame(main_frame)
-        btn_frame.grid(row=2, column=0, columnspan=3, pady=10)
-        
-        ttk.Button(btn_frame, text="Add PDFs", 
-                  command=self.add_pdfs).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="Remove selected", 
-                  command=self.remove_pdf).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="Move up", 
-                  command=self.move_up).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="Move down", 
-                  command=self.move_down).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="Clear all", 
-                  command=self.clear_all).pack(side=tk.LEFT, padx=5)
-        
-        # Numbering options
-        numbering_frame = ttk.LabelFrame(main_frame, text="Page numbering", 
-                                        padding="10")
-        numbering_frame.grid(row=3, column=0, columnspan=3, sticky=(tk.W, tk.E), 
-                            pady=10)
-        
-        self.add_numbers = tk.BooleanVar(value=False)
-        ttk.Checkbutton(numbering_frame, text="Add page numbers (format n/n)", 
-                       variable=self.add_numbers,
-                       command=self.toggle_numbering_options).grid(row=0, column=0, 
-                                                                    columnspan=3, 
-                                                                    sticky=tk.W, pady=5)
-        
-        # Position
-        ttk.Label(numbering_frame, text="Position:").grid(row=1, column=0, 
-                                                          sticky=tk.W, padx=5)
-        self.position = ttk.Combobox(numbering_frame, width=20, state='disabled')
-        self.position['values'] = ('Bottom center', 'Bottom right', 
-                                   'Bottom left', 'Top center',
-                                   'Top right', 'Top left')
-        self.position.current(4)  # Top right by default
-        self.position.grid(row=1, column=1, padx=5, sticky=tk.W)
-        
-        # Font size
-        ttk.Label(numbering_frame, text="Size:").grid(row=1, column=2, 
-                                                        sticky=tk.W, padx=5)
-        self.font_size = ttk.Spinbox(numbering_frame, from_=8, to=20, 
-                                     width=10, state='disabled')
-        self.font_size.set(16)  # Size 16 by default
-        self.font_size.grid(row=1, column=3, padx=5, sticky=tk.W)
-        
+
+    def _create_control_buttons(self, parent):
+        btn_frame = ttk.Frame(parent)
+        btn_frame.grid(row=2, column=0, columnspan=3, pady=5)
+
+        buttons = [
+            ("Add PDFs", self.add_pdfs),
+            ("Remove Selected", self.remove_pdf),
+            ("Move Up", self.move_up),
+            ("Move Down", self.move_down),
+            ("Clear All", self.clear_all)
+        ]
+
+        for text, cmd in buttons:
+            ttk.Button(btn_frame, text=text, command=cmd).pack(side=tk.LEFT, padx=5)
+
+    def _create_numbering_options(self, parent):
+        opt_frame = ttk.LabelFrame(parent, text="Page Numbering", padding="10")
+        opt_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=10)
+
+        # Checkbox
+        ttk.Checkbutton(
+            opt_frame, 
+            text="Add page numbers (format: x/y)", 
+            variable=self.add_numbers_var,
+            command=self.toggle_numbering_options
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 5))
+
+        # Position Dropdown
+        ttk.Label(opt_frame, text="Position:").grid(row=1, column=0, sticky="w", padx=5)
+        self.position_combo = ttk.Combobox(
+            opt_frame, 
+            width=15, 
+            state='disabled',
+            values=('Bottom Center', 'Bottom Right', 'Bottom Left', 
+                    'Top Center', 'Top Right', 'Top Left')
+        )
+        self.position_combo.current(4) # Default to Top Right
+        self.position_combo.grid(row=1, column=1, padx=5, sticky="w")
+
+        # Font Size
+        ttk.Label(opt_frame, text="Size:").grid(row=1, column=2, sticky="w", padx=5)
+        self.font_size_spin = ttk.Spinbox(opt_frame, from_=8, to=20, width=5, state='disabled')
+        self.font_size_spin.set(16)
+        self.font_size_spin.grid(row=1, column=3, padx=5, sticky="w")
+
         # Margin
-        ttk.Label(numbering_frame, text="Margin:").grid(row=2, column=0, 
-                                                        sticky=tk.W, padx=5, pady=5)
-        self.margin_var = tk.IntVar(value=15)  # Margin 15 by default
-        self.margin = ttk.Spinbox(numbering_frame, from_=10, to=100, 
-                                  width=10, state='disabled', 
-                                  textvariable=self.margin_var)
-        self.margin.grid(row=2, column=1, padx=5, sticky=tk.W, pady=5)
-        ttk.Label(numbering_frame, text="px").grid(row=2, column=2, 
-                                                   sticky=tk.W)
+        ttk.Label(opt_frame, text="Margin:").grid(row=2, column=0, sticky="w", padx=5, pady=5)
+        self.margin_spin = ttk.Spinbox(
+            opt_frame, 
+            from_=10, 
+            to=100, 
+            width=5, 
+            state='disabled', 
+            textvariable=self.margin_var
+        )
+        self.margin_spin.grid(row=2, column=1, padx=5, sticky="w", pady=5)
+        ttk.Label(opt_frame, text="px").grid(row=2, column=2, sticky="w")
+
+    def _create_output_options(self, parent):
+        out_frame = ttk.LabelFrame(parent, text="Output Settings", padding="10")
+        out_frame.grid(row=4, column=0, columnspan=3, sticky="ew", pady=5)
+
+        ttk.Label(out_frame, text="Filename:").grid(row=0, column=0, sticky="w", padx=5)
         
-        # Output name
-        output_frame = ttk.LabelFrame(main_frame, text="Output file", 
-                                     padding="10")
-        output_frame.grid(row=4, column=0, columnspan=3, sticky=(tk.W, tk.E), 
-                         pady=10)
+        self.output_entry = ttk.Entry(out_frame, width=40)
+        self.output_entry.insert(0, "merged_document.pdf")
+        self.output_entry.grid(row=0, column=1, padx=5, sticky="ew")
         
-        ttk.Label(output_frame, text="Name:").grid(row=0, column=0, 
-                                                      sticky=tk.W, padx=5)
-        self.output_name = ttk.Entry(output_frame, width=40)
-        self.output_name.grid(row=0, column=1, padx=5)
-        self.output_name.insert(0, "merged_document.pdf")
-        
-        ttk.Button(output_frame, text="Browse...", 
-                  command=self.browse_output).grid(row=0, column=2, padx=5)
-        
-        # Merge button
-        self.merge_btn = ttk.Button(main_frame, text="MERGE PDFs", 
-                                    command=self.merge_pdfs,
-                                    style='Accent.TButton')
-        self.merge_btn.grid(row=5, column=0, columnspan=3, pady=20)
-        
-        # Progress bar
-        self.progress = ttk.Progressbar(main_frame, mode='indeterminate')
-        self.progress.grid(row=6, column=0, columnspan=3, sticky=(tk.W, tk.E))
-        
-        # Status
-        self.status_label = ttk.Label(main_frame, text="Ready", 
-                                      foreground="green")
-        self.status_label.grid(row=7, column=0, columnspan=3, pady=5)
-    
+        # Allow entry to expand
+        out_frame.columnconfigure(1, weight=1)
+
+        ttk.Button(
+            out_frame, 
+            text="Browse...", 
+            command=self.browse_output
+        ).grid(row=0, column=2, padx=5)
+
+    # --- Logic Methods ---
+
     def toggle_numbering_options(self):
-        state = 'normal' if self.add_numbers.get() else 'disabled'
-        self.position.config(state='readonly' if state == 'normal' else state)
-        self.font_size.config(state=state)
-        self.margin.config(state=state)
-    
+        state = 'readonly' if self.add_numbers_var.get() else 'disabled'
+        spin_state = 'normal' if self.add_numbers_var.get() else 'disabled'
+        
+        self.position_combo.config(state=state)
+        self.font_size_spin.config(state=spin_state)
+        self.margin_spin.config(state=spin_state)
+
+    def _update_status(self, message, color="blue"):
+        self.status_label.config(text=message, foreground=color)
+        self.root.update_idletasks()
+
     def add_pdfs(self):
         files = filedialog.askopenfilenames(
             title="Select PDF files",
             filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")]
         )
+        count = 0
         for file in files:
             if file not in self.pdf_files:
                 self.pdf_files.append(file)
                 self.listbox.insert(tk.END, Path(file).name)
-        self.update_status(f"{len(self.pdf_files)} file(s) loaded")
-    
+                count += 1
+        
+        self._update_status(f"Added {count} file(s). Total: {len(self.pdf_files)}")
+
     def remove_pdf(self):
         selection = self.listbox.curselection()
         if selection:
             index = selection[0]
             self.listbox.delete(index)
-            self.pdf_files.pop(index)
-            self.update_status("File removed")
-    
+            removed = self.pdf_files.pop(index)
+            self._update_status(f"Removed: {Path(removed).name}")
+
     def move_up(self):
         selection = self.listbox.curselection()
         if selection and selection[0] > 0:
-            index = selection[0]
-            self.pdf_files[index], self.pdf_files[index-1] = \
-                self.pdf_files[index-1], self.pdf_files[index]
-            item = self.listbox.get(index)
-            self.listbox.delete(index)
-            self.listbox.insert(index-1, item)
-            self.listbox.selection_set(index-1)
-    
+            idx = selection[0]
+            # Swap in list
+            self.pdf_files[idx], self.pdf_files[idx-1] = self.pdf_files[idx-1], self.pdf_files[idx]
+            # Swap in UI
+            text = self.listbox.get(idx)
+            self.listbox.delete(idx)
+            self.listbox.insert(idx-1, text)
+            self.listbox.selection_set(idx-1)
+
     def move_down(self):
         selection = self.listbox.curselection()
         if selection and selection[0] < len(self.pdf_files) - 1:
-            index = selection[0]
-            self.pdf_files[index], self.pdf_files[index+1] = \
-                self.pdf_files[index+1], self.pdf_files[index]
-            item = self.listbox.get(index)
-            self.listbox.delete(index)
-            self.listbox.insert(index+1, item)
-            self.listbox.selection_set(index+1)
-    
+            idx = selection[0]
+            # Swap in list
+            self.pdf_files[idx], self.pdf_files[idx+1] = self.pdf_files[idx+1], self.pdf_files[idx]
+            # Swap in UI
+            text = self.listbox.get(idx)
+            self.listbox.delete(idx)
+            self.listbox.insert(idx+1, text)
+            self.listbox.selection_set(idx+1)
+
     def clear_all(self):
         self.pdf_files.clear()
         self.listbox.delete(0, tk.END)
-        self.update_status("List cleared")
-    
+        self._update_status("List cleared")
+
     def browse_output(self):
         filename = filedialog.asksaveasfilename(
-            title="Save PDF as",
+            title="Save Output As",
             defaultextension=".pdf",
             filetypes=[("PDF files", "*.pdf")]
         )
         if filename:
-            self.output_name.delete(0, tk.END)
-            self.output_name.insert(0, filename)
-    
+            self.output_entry.delete(0, tk.END)
+            self.output_entry.insert(0, filename)
+
     def create_page_number_overlay(self, page_num, total_pages, width, height):
-        """Creates an overlay with the page number"""
+        """Generates a single-page PDF in memory containing just the page number."""
         packet = io.BytesIO()
         can = canvas.Canvas(packet, pagesize=(width, height))
         
-        font_size = int(self.font_size.get())
+        font_size = int(self.font_size_spin.get())
         margin = self.margin_var.get()
         text = f"{page_num}/{total_pages}"
-        position = self.position.get()
+        position = self.position_combo.get().lower()
         
-        # Calculate coordinates based on position
-        if 'Bottom' in position:
+        # Calculate Y position
+        if 'bottom' in position:
             y = margin
         else:  # Top
             y = height - margin
         
-        if 'center' in position:
-            x = width / 2
-            can.drawCentredString(x, y, text)
-        elif 'right' in position:
-            x = width - margin
-            can.drawRightString(x, y, text)
-        else:  # left
-            x = margin
-            can.drawString(x, y, text)
-        
+        # Calculate X position and Draw
         can.setFont("Helvetica", font_size)
+        
+        if 'center' in position:
+            can.drawCentredString(width / 2, y, text)
+        elif 'right' in position:
+            can.drawRightString(width - margin, y, text)
+        else:  # Left
+            can.drawString(margin, y, text)
+            
         can.save()
         packet.seek(0)
         return PyPDF2.PdfReader(packet)
-    
+
     def merge_pdfs(self):
         if len(self.pdf_files) < 2:
-            messagebox.showwarning("Warning", 
-                                  "You must select at least 2 PDF files")
+            messagebox.showwarning("Warning", "Please select at least 2 PDF files.")
             return
-        
-        output_file = self.output_name.get()
-        if not output_file:
-            messagebox.showwarning("Warning", 
-                                  "You must specify an output name")
+
+        output_path = self.output_entry.get()
+        if not output_path:
+            messagebox.showwarning("Warning", "Please specify an output filename.")
             return
-        
-        if not output_file.endswith('.pdf'):
-            output_file += '.pdf'
-        
+            
+        if not output_path.lower().endswith('.pdf'):
+            output_path += '.pdf'
+
         try:
             self.progress.start()
             self.merge_btn.config(state='disabled')
-            self.update_status("Merging PDFs...")
+            self._update_status("Merging PDFs...")
             
+            # Force UI update so the user sees the "Merging" status
+            self.root.update()
+
             merger = PyPDF2.PdfMerger()
-            
-            # First merge all PDFs
+
             for pdf in self.pdf_files:
                 merger.append(pdf)
-            
-            # If numbering is required
-            if self.add_numbers.get():
-                self.update_status("Adding page numbers...")
-                temp_output = io.BytesIO()
-                merger.write(temp_output)
+
+            # If NO numbering is needed, save directly
+            if not self.add_numbers_var.get():
+                merger.write(output_path)
                 merger.close()
-                temp_output.seek(0)
-                
-                # Read the temporary PDF
-                pdf_reader = PyPDF2.PdfReader(temp_output)
-                pdf_writer = PyPDF2.PdfWriter()
-                total_pages = len(pdf_reader.pages)
-                
-                # Add numbers to each page
-                for page_num in range(total_pages):
-                    page = pdf_reader.pages[page_num]
-                    page_width = float(page.mediabox.width)
-                    page_height = float(page.mediabox.height)
-                    
-                    # Create overlay with the number
-                    overlay = self.create_page_number_overlay(
-                        page_num + 1, total_pages, page_width, page_height
-                    )
-                    page.merge_page(overlay.pages[0])
-                    pdf_writer.add_page(page)
-                
-                # Save the final file
-                with open(output_file, 'wb') as output:
-                    pdf_writer.write(output)
+            
+            # If numbering IS needed
             else:
-                # Save directly without numbering
-                merger.write(output_file)
+                self._update_status("Applying page numbers...")
+                
+                # Write merged file to memory buffer
+                temp_buffer = io.BytesIO()
+                merger.write(temp_buffer)
                 merger.close()
-            
+                temp_buffer.seek(0)
+                
+                reader = PyPDF2.PdfReader(temp_buffer)
+                writer = PyPDF2.PdfWriter()
+                total_pages = len(reader.pages)
+                
+                for i, page in enumerate(reader.pages):
+                    # Get page dimensions
+                    w = float(page.mediabox.width)
+                    h = float(page.mediabox.height)
+                    
+                    # Create overlay
+                    overlay_pdf = self.create_page_number_overlay(i + 1, total_pages, w, h)
+                    page.merge_page(overlay_pdf.pages[0])
+                    writer.add_page(page)
+                
+                with open(output_path, 'wb') as f_out:
+                    writer.write(f_out)
+
             self.progress.stop()
             self.merge_btn.config(state='normal')
-            self.update_status("PDFs merged successfully!", "green")
-            messagebox.showinfo("Success", 
-                              f"PDFs merged successfully to:\n{output_file}")
-            
+            self._update_status("Success!", "green")
+            messagebox.showinfo("Success", f"File saved successfully:\n{output_path}")
+
         except Exception as e:
             self.progress.stop()
             self.merge_btn.config(state='normal')
-            self.update_status("Error merging PDFs", "red")
-            messagebox.showerror("Error", f"Error merging PDFs:\n{str(e)}")
-    
-    def update_status(self, message, color="blue"):
-        self.status_label.config(text=message, foreground=color)
+            self._update_status("Error Occurred", "red")
+            messagebox.showerror("Error", f"An error occurred:\n{str(e)}")
 
 if __name__ == "__main__":
     root = tk.Tk()
